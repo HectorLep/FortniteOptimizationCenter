@@ -68,8 +68,25 @@ public static class GameLibrary
 
     private static readonly Dictionary<string, GameProfile> ByProcess = Games.ToDictionary(g => g.Process, StringComparer.OrdinalIgnoreCase);
 
-    public static bool IsGame(string processName) => ByProcess.ContainsKey(Strip(processName));
-    public static GameProfile? Find(string processName) => ByProcess.GetValueOrDefault(Strip(processName));
+    /// <summary>Juegos que el usuario guardó en su lista (games.json). Se sustituye entera, nunca se edita en sitio.</summary>
+    private static volatile IReadOnlyDictionary<string, GameProfile> _user = new Dictionary<string, GameProfile>(StringComparer.OrdinalIgnoreCase);
+
+    public static void SetUserGames(IEnumerable<(string Process, string Name)> games) =>
+        _user = games.Where(g => !ByProcess.ContainsKey(g.Process)).GroupBy(g => g.Process, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => UserGame(g.Key, g.First().Name), StringComparer.OrdinalIgnoreCase);
+
+    private static GameProfile UserGame(string process, string name) => new(process, name, "añadido a su lista",
+    [
+        "Juego guardado en su lista: la aplicación no conoce su motor ni sus ajustes, así que no propone valores concretos.",
+        "El Modo Juego cierra las apps de fondo y aplica los ajustes seguros de Windows; el juego, su prioridad y su antitrampas no se tocan.",
+        "Dentro del juego, empiece por un límite de FPS estable y baje primero lo que más carga la CPU (distancia de dibujado, multitudes, física).",
+        Measure,
+    ], AntiCheat: true);
+
+    public static bool IsBuiltInGame(string processName) => ByProcess.ContainsKey(Strip(processName));
+    public static bool IsUserGame(string processName) => _user.ContainsKey(Strip(processName));
+    public static bool IsGame(string processName) => IsBuiltInGame(processName) || IsUserGame(processName);
+    public static GameProfile? Find(string processName) => ByProcess.GetValueOrDefault(Strip(processName)) ?? _user.GetValueOrDefault(Strip(processName));
 
     private static string Strip(string n) => n.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? n[..^4] : n;
 

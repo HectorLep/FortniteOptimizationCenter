@@ -391,14 +391,56 @@
                                 <TextBlock Text="Optimizar / aligerar app" />
                             </StackPanel>
                         </Button>
-                        <Button Command="{Binding CloseAppCommand}" Padding="14,7" MinWidth="230">
+                        <Grid MinWidth="230">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <Button Command="{Binding CloseAppCommand}" Padding="14,7"
+                                    ToolTip="Pide cerrar la app como al pulsar la X (puede guardar su trabajo).">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="&#xE711;" FontFamily="{StaticResource IconFont}" Margin="0,0,8,0" VerticalAlignment="Center" />
+                                    <TextBlock Text="Cerrar limpiamente" />
+                                </StackPanel>
+                            </Button>
+                            <Button Grid.Column="1" Command="{Binding ForceCloseCommand}" Padding="10,7" Margin="6,0,0,0"
+                                    Visibility="{Binding CanForceClose, Converter={StaticResource BoolVis}}"
+                                    ToolTip="Cierra al momento la app y sus procesos hijos (con confirmación). Para ventanas que no responden o apps de fondo sin ventana. Lo no guardado se pierde.">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="&#xE8BB;" FontFamily="{StaticResource IconFont}" Margin="0,0,6,0" VerticalAlignment="Center" Foreground="{StaticResource OrangeBrush}" />
+                                    <TextBlock Text="Forzar cierre" />
+                                </StackPanel>
+                            </Button>
+                        </Grid>
+                    </StackPanel>
+                </Grid>
+
+                <!-- Guardar en mi lista (juego o app pesada) -->
+                <DockPanel Margin="0,10,0,0" Visibility="{Binding ListNote, Converter={StaticResource NullVis}}">
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
+                        <Button Command="{Binding SaveAsGameCommand}" Padding="10,5" Visibility="{Binding CanSaveToList, Converter={StaticResource BoolVis}}"
+                                ToolTip="Lo añade a games.json como juego: al abrirse, el selector lo detecta y ofrece el Modo Juego. El juego nunca se cierra ni se toca.">
                             <StackPanel Orientation="Horizontal">
-                                <TextBlock Text="&#xE711;" FontFamily="{StaticResource IconFont}" Margin="0,0,8,0" VerticalAlignment="Center" />
-                                <TextBlock Text="Cerrar limpiamente" />
+                                <TextBlock Text="&#xE7FC;" FontFamily="{StaticResource IconFont}" Margin="0,0,6,0" VerticalAlignment="Center" />
+                                <TextBlock Text="Guardar en mi lista como juego" />
+                            </StackPanel>
+                        </Button>
+                        <Button Command="{Binding SaveAsHeavyCommand}" Padding="10,5" Margin="6,0,0,0" Visibility="{Binding CanSaveToList, Converter={StaticResource BoolVis}}"
+                                ToolTip="La añade a games.json como app pesada de fondo: siempre entra marcada en el cierre del Modo Competición y se fuerza si no responde en 3 s.">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="&#xE74C;" FontFamily="{StaticResource IconFont}" Margin="0,0,6,0" VerticalAlignment="Center" />
+                                <TextBlock Text="Guardar como app pesada" />
+                            </StackPanel>
+                        </Button>
+                        <Button Command="{Binding RemoveFromListCommand}" Padding="10,5" Visibility="{Binding CanRemoveFromList, Converter={StaticResource BoolVis}}">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="&#xE74D;" FontFamily="{StaticResource IconFont}" Margin="0,0,6,0" VerticalAlignment="Center" />
+                                <TextBlock Text="Quitar de mi lista" />
                             </StackPanel>
                         </Button>
                     </StackPanel>
-                </Grid>
+                    <TextBlock Text="{Binding ListNote}" Style="{StaticResource Muted}" FontSize="11" TextWrapping="Wrap" VerticalAlignment="Center" />
+                </DockPanel>
 
                 <TextBlock Text="{Binding Status}" Style="{StaticResource Muted}" FontSize="11" Margin="0,8,0,0" TextWrapping="Wrap" />
             </StackPanel>

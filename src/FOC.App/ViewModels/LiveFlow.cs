@@ -47,14 +47,23 @@ public sealed class LiveAppItemViewModel : ObservableObject
 {
     private LiveApp _app;
     public LiveAppItemViewModel(LiveApp app) { _app = app; Icon = ExeIcons.Get(app.ExePath); }
-    public LiveApp App { get => _app; set { _app = value; Raise(nameof(Metrics)); Raise(nameof(App)); } }
+    public LiveApp App
+    {
+        get => _app;
+        set { _app = value; foreach (var n in new[] { nameof(Metrics), nameof(App), nameof(KindLabel), nameof(KindBrush), nameof(IsGame), nameof(Display) }) Raise(n); }
+    }
     public string Key => _app.Process;
     public ImageSource? Icon { get; }
     public bool HasIcon => Icon is not null;
     public string Display => _app.Display;
-    public string KindLabel => _app.Kind switch { LiveKind.Juego => "Juego", LiveKind.AppPesada => "App de fondo", _ => "App" };
-    public Brush KindBrush => _app.Kind switch { LiveKind.Juego => Palette.Orange, LiveKind.AppPesada => Palette.Accent, _ => Palette.Muted };
-    public string Metrics => $"CPU {Fmt.N(_app.CpuPercent, "0.0")} % · {Fmt.N(_app.RamMB)} MB · {_app.Count} proceso(s)";
+    public string KindLabel => _app.Kind switch
+    {
+        LiveKind.Juego => GameLibrary.IsUserGame(Key) ? "Juego · mi lista" : "Juego",
+        LiveKind.AppPesada => FOC.Core.Competition.CompetitionPolicy.IsUserHeavy(Key) ? "App pesada · mi lista" : "App de fondo",
+        _ => _app.Heavy ? "Consumo alto" : "App",
+    };
+    public Brush KindBrush => _app.Kind switch { LiveKind.Juego => Palette.Orange, LiveKind.AppPesada => Palette.Accent, _ => _app.Heavy ? Palette.Warn : Palette.Muted };
+    public string Metrics => $"CPU {Fmt.N(_app.CpuPercent, "0.0")} % · {Fmt.N(_app.RamMB)} MB · {_app.Count} proceso(s)" + (_app.Background ? " · sin ventana" : "");
     public bool IsGame => _app.Kind == LiveKind.Juego;
 }
 
@@ -92,7 +101,8 @@ public sealed class LiveSelectorViewModel : ObservableObject
 
     private void RaiseSelection()
     {
-        foreach (var n in new[] { nameof(HasSelection), nameof(IsGame), nameof(IsApp), nameof(Guide), nameof(GuideTitle), nameof(Tips), nameof(HasTips), nameof(CanClose), nameof(CloseNote), nameof(HasTweaks), nameof(TweaksText), nameof(SelectedSummary) })
+        foreach (var n in new[] { nameof(HasSelection), nameof(IsGame), nameof(IsApp), nameof(Guide), nameof(GuideTitle), nameof(Tips), nameof(HasTips), nameof(CanClose), nameof(CloseNote), nameof(HasTweaks), nameof(TweaksText), nameof(SelectedSummary),
+                                  nameof(CanForceClose), nameof(CanSaveToList), nameof(CanRemoveFromList), nameof(ListNote) })
             Raise(n);
         System.Windows.Input.CommandManager.InvalidateRequerySuggested();
     }
@@ -106,14 +116,74 @@ public sealed class LiveSelectorViewModel : ObservableObject
 
     private GameProfile? Game => _selected is null ? null : GameLibrary.Find(_selected.Key);
     private AppLightenInfo? Lighten => _selected is null ? null : GameLibrary.Apps.GetValueOrDefault(_selected.Key);
-    public string GuideTitle => Game is { } g ? $"Guía de ajustes para {g.Name} ({g.Engine}) · i5-9400F + RTX 3060 12 GB" : "";
+    public string GuideTitle => Game is { } g
+        ? GameLibrary.IsUserGame(g.Process) ? $"{g.Name} · juego guardado en su lista" : $"Guía de ajustes para {g.Name} ({g.Engine}) · i5-9400F + RTX 3060 12 GB"
+        : "";
     public IReadOnlyList<string> Guide => Game?.Guide ?? [];
     public IReadOnlyList<string> Tips => Lighten?.ManualTips ?? [];
     public bool HasTips => Tips.Count > 0;
     public bool CanClose => IsApp && !(_selected!.App.Protected) && (Lighten?.MayClose ?? true);
+    /// <summary>«Forzar cierre»: cualquier app del selector que no sea protegida (reconocida o no).</summary>
+    public bool CanForceClose => IsApp && !_selected!.App.Protected && !_selected.App.OtherSession && (Lighten?.MayClose ?? true)
+                                 && FOC.Core.Competition.CompetitionPolicy.MayForceKillManually(_selected.Key, _selected.App.ExePath, _selected.App.OtherSession);
     public string CloseNote => !IsApp ? "" : _selected!.App.Protected || Lighten?.MayClose == false
         ? Lighten?.CloseNote ?? "Proceso protegido: no se cierra desde aquí."
-        : (Lighten?.CloseNote ?? "") + (_selected.App.Kind == LiveKind.App ? " App no reconocida: se pide cerrar (como la X), nunca se fuerza." : " Se pide cerrar (como la X); si no responde en 3 s se fuerza (lo no guardado se perdería).");
+        : (Lighten?.CloseNote ?? "") + (_selected.App.Kind == LiveKind.App
+            ? _selected.App.Heavy && !FOC.Core.Competition.CompetitionPolicy.IsDevTool(_selected.Key)
+                ? $" No reconocida, pero consume {FOC.Core.Competition.CompetitionPolicy.HeavyReason(_selected.App.CpuPercent, _selected.App.RamMB)}: el Modo Competición la propone marcada." +
+                  (_selected.App.Background ? " Sin ventana: «Cerrar limpiamente» la fuerza si no sale en 3 s." : " «Cerrar limpiamente» pide cerrar como la X; si no responde, use «Forzar cierre».")
+                : " App no reconocida: «Cerrar limpiamente» pide cerrar como la X y no fuerza; si no responde, use «Forzar cierre»."
+            : " Se pide cerrar (como la X); si no responde en 3 s se fuerza (lo no guardado se perdería).");
+
+    // ---------- «Guardar en mi lista» ----------
+    private bool InUserList => _selected is { } s && (GameLibrary.IsUserGame(s.Key) || FOC.Core.Competition.CompetitionPolicy.IsUserHeavy(s.Key));
+    private bool BuiltIn => _selected is { } s && (GameLibrary.IsBuiltInGame(s.Key) || FOC.Core.Competition.CompetitionPolicy.Known.ContainsKey(s.Key) || GameLibrary.Apps.ContainsKey(s.Key));
+    public bool CanSaveToList => _selected is { } s && !InUserList && !BuiltIn && UserAppList.Validate(s.Key, null) is null;
+    public bool CanRemoveFromList => InUserList;
+    public string ListNote => _selected is not { } s ? ""
+        : GameLibrary.IsUserGame(s.Key) ? $"{s.Key}.exe está en su lista como juego: al abrirse se detecta y se ofrece el Modo Juego."
+        : FOC.Core.Competition.CompetitionPolicy.IsUserHeavy(s.Key) ? $"{s.Key}.exe está en su lista de apps pesadas: siempre entra marcada en el cierre del Modo Competición."
+        : BuiltIn ? ""
+        : UserAppList.Validate(s.Key, null) is { } why ? why
+        : $"Guarde {s.Key}.exe en su lista: como juego (activa la detección del Modo Juego) o como app pesada (siempre entra marcada en el cierre automático).";
+
+    public AsyncCommand SaveAsGameCommand => _saveGame ??= new(() => SaveAsync(UserListKind.Juego), () => CanSaveToList);
+    public AsyncCommand SaveAsHeavyCommand => _saveHeavy ??= new(() => SaveAsync(UserListKind.AppPesada), () => CanSaveToList);
+    public AsyncCommand RemoveFromListCommand => _removeList ??= new(async () =>
+    {
+        if (_selected is not { } item) return;
+        if (_s.UserApps.Remove(item.Key)) _s.SafeAudit("lista", $"Quitado de mi lista: {item.Key}");
+        await ScanAsync();
+    }, () => CanRemoveFromList);
+    private AsyncCommand? _saveGame, _saveHeavy, _removeList;
+
+    private async Task SaveAsync(UserListKind kind)
+    {
+        if (_selected is not { } item) return;
+        if (_s.UserApps.Add(item.Key, item.Display, item.App.ExePath, kind) is { } why)
+        {
+            MessageBox.Show(Application.Current.MainWindow, why, "Guardar en mi lista", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+        _s.SafeAudit("lista", $"Guardado en mi lista como {(kind == UserListKind.Juego ? "juego" : "app pesada")}: {item.Key}");
+        if (kind == UserListKind.Juego) _knownGames.Remove(item.Key);   // que la próxima lectura lo detecte como juego recién abierto
+        await ScanAsync();
+    }
+
+    public AsyncCommand ForceCloseCommand => _force ??= new(async () =>
+    {
+        if (_selected is not { } item || !CanForceClose) return;
+        if (MessageBox.Show(Application.Current.MainWindow,
+                $"¿Forzar el cierre de {item.Display} ({item.Key}.exe, {item.App.Count} proceso(s), {Fmt.N(item.App.RamMB)} MB)?\n\n" +
+                "Se cierra al momento junto con sus procesos hijos, sin pedirle que guarde: lo no guardado se pierde. Úselo si la ventana no responde o si es una app de fondo sin ventana.\n\n" +
+                "Los procesos protegidos (sistema, seguridad, NVIDIA, Epic, Easy Anti-Cheat, terminales) nunca se cierran, tampoco si son hijos de esta app.",
+                "Forzar cierre", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+        var r = await ProcessCloser.ForceKillAsync(item.Key);
+        _s.SafeAudit("cierre", $"Selector en vivo (forzado): {r.Display}: {r.Message}");
+        MessageBox.Show(Application.Current.MainWindow, $"{r.Display}: {r.Message}", "Forzar cierre", MessageBoxButton.OK, r.Closed ? MessageBoxImage.Information : MessageBoxImage.Warning);
+        await ScanAsync();
+    }, () => CanForceClose);
+    private AsyncCommand? _force;
     public bool HasTweaks => Lighten?.ManifestIds.Count > 0;
     public string TweaksText => Lighten is { ManifestIds.Count: > 0 } l
         ? "Ajustes de bajo consumo (vista previa y reversibles): " + string.Join(", ", l.ManifestIds.Select(id => _s.Catalog?.ValidManifests.FirstOrDefault(m => m.Id == id)?.Name ?? id))
@@ -136,7 +206,8 @@ public sealed class LiveSelectorViewModel : ObservableObject
         if (_selected is not { } item || !CanClose) return;
         if (MessageBox.Show(Application.Current.MainWindow, $"¿Cerrar {item.Display} ({item.App.Count} proceso(s), {Fmt.N(item.App.RamMB)} MB)?\n\n{CloseNote.Trim()}", "Cerrar aplicación",
                 MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK) return;
-        var r = await ProcessCloser.CloseAsync(item.Key);
+        var scanned = item.App.Kind == LiveKind.App ? (item.App.Heavy && !FOC.Core.Competition.CompetitionPolicy.IsDevTool(item.Key) ? FOC.Core.Competition.ProcessClass.Pesado : FOC.Core.Competition.ProcessClass.Otro) : (FOC.Core.Competition.ProcessClass?)null;
+        var r = await ProcessCloser.CloseAsync(item.Key, scanned);
         _s.SafeAudit("cierre", $"Selector en vivo: {r.Display}: {r.Message}");
         MessageBox.Show(Application.Current.MainWindow, $"{r.Display}: {r.Message}", "Cerrar aplicación", MessageBoxButton.OK, r.Closed ? MessageBoxImage.Information : MessageBoxImage.Warning);
         await ScanAsync();
@@ -184,7 +255,7 @@ public sealed class LiveSelectorViewModel : ObservableObject
             _knownGames = games;
             if (_selected is null && Items.Count > 0) Selected = Items[0];
             RaiseSelection();
-            Status = $"{Items.Count} aplicaciones y juegos abiertos · actualizado {DateTime.Now:HH:mm:ss} (cada 3 s mientras esta página está visible). CPU = % del total de los 6 hilos.";
+            Status = $"{Items.Count} aplicaciones y juegos abiertos · actualizado {DateTime.Now:HH:mm:ss} (cada 3 s mientras esta página está visible). CPU = % del total de los {Environment.ProcessorCount} hilos.";
         }
         catch (Exception ex) { Status = "No se pudo leer la lista de procesos: " + ex.Message; }
         finally { _scanning = false; }

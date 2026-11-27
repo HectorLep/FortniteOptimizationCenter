@@ -88,6 +88,9 @@ Por cada manifiesto, decida si mantenerlo, adaptarlo o marcarlo como no aplicabl
 ### 3.4 `src/FOC.Core/Competition/CompetitionMode.cs`
 - `Known`: apps conocidas que el Modo Competición ofrece cerrar.
 - `ProtectedNames`: nunca se cierran (sistema, seguridad, controlador de la GPU, launcher y antitrampas). Si la GPU es AMD, añada sus procesos (p. ej. `RadeonSoftware`, `AMDRSServ`).
+- `HeavyCpuPercent` / `HeavyRamMB` (10 % y 500 MB): umbral de consumo real que marca por defecto una app no reconocida. Con mucha RAM (64 GB) o muchos núcleos puede tener sentido subirlos; no los baje tanto que se marquen apps ligeras.
+- `DevTools`: editores, IDE y entornos de desarrollo que nunca se marcan por consumo. Añada los que use el usuario.
+- Los juegos y apps pesadas propios del usuario no se escriben en el código: se guardan desde la app («Guardar en mi lista», archivo `games.json` en `%LOCALAPPDATA%\FortniteOptimizationCenter`).
 
 ### 3.5 Textos de la interfaz que nombran el hardware
 Busque `i5-9400F`, `RTX 3060`, `100 Hz`, `32 GB` y `6 hilos`:

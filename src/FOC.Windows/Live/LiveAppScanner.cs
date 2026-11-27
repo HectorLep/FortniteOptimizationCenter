@@ -10,7 +10,13 @@ namespace FOC.Windows.Live;
 public enum LiveKind { Juego, AppPesada, App }
 
 /// <summary>Aplicación o juego abierto ahora mismo (agrupado por nombre de proceso).</summary>
-public sealed record LiveApp(string Process, string Display, string? Title, string? ExePath, LiveKind Kind, int Count, double CpuPercent, double RamMB, bool Protected);
+public sealed record LiveApp(string Process, string Display, string? Title, string? ExePath, LiveKind Kind, int Count, double CpuPercent, double RamMB, bool Protected, bool OtherSession = false)
+{
+    /// <summary>Sin ventana visible (bandeja o segundo plano).</summary>
+    public bool Background => Title is null;
+    /// <summary>Supera el umbral de consumo real del Modo Competición.</summary>
+    public bool Heavy => CpuPercent > CompetitionPolicy.HeavyCpuPercent || RamMB > CompetitionPolicy.HeavyRamMB;
+}
 
 /// <summary>
 /// Lista en vivo de las aplicaciones con ventana visible y de los juegos de la biblioteca, con su CPU (% del
@@ -48,10 +54,8 @@ public sealed class LiveAppScanner
             {
                 bool game = GameLibrary.IsGame(name);
                 var title = procs.Select(p => windows.TryGetValue(p.Id, out var t) ? t : null).FirstOrDefault(t => t is not null);
-                bool lighten = GameLibrary.Apps.ContainsKey(name);
-                // Apps con ventana visible, juegos de la biblioteca y apps pesadas conocidas (aunque estén en la bandeja).
-                if (!game && title is null && !lighten) { foreach (var p in procs) TrackCpu(p, cpuNow); continue; }
-                if (procs.Any(p => Safe(() => p.SessionId, -1) != session) && !game) continue;
+                bool lighten = GameLibrary.Apps.ContainsKey(name) || CompetitionPolicy.IsUserHeavy(name);
+                bool otherSession = procs.Any(p => Safe(() => p.SessionId, -1) != session);
 
                 double cpuDelta = 0;
                 foreach (var p in procs)
@@ -61,15 +65,23 @@ public sealed class LiveAppScanner
                 }
                 double cpu = elapsed > 0 ? Math.Min(100, cpuDelta / (elapsed * Environment.ProcessorCount) * 100) : 0;
                 double ram = procs.Sum(p => Safe(() => p.WorkingSet64, 0L)) / 1048576.0;
+                bool heavy = cpu > CompetitionPolicy.HeavyCpuPercent || ram > CompetitionPolicy.HeavyRamMB;
+
+                // Apps con ventana visible, juegos (de la biblioteca o de su lista), apps pesadas conocidas aunque estén
+                // en la bandeja, y procesos de fondo sin ventana que superan el umbral de consumo.
+                if (!game && title is null && !lighten && !heavy) continue;
+                if (otherSession && !game) continue;
+                if (CompetitionPolicy.InfoOnly.ContainsKey(name)) continue;
+
                 string? path = procs.Select(ProcessCloser.ImagePath).FirstOrDefault(x => x is not null);
                 bool prot = !game && CompetitionPolicy.IsProtected(name, path);
                 if (prot && !lighten) continue;   // procesos del sistema, de seguridad, NVIDIA, EAC…: no se listan
-                var kind = game ? LiveKind.Juego : lighten || CompetitionPolicy.Known.ContainsKey(name) ? LiveKind.AppPesada : LiveKind.App;
+                var kind = game ? LiveKind.Juego : lighten || CompetitionPolicy.IsKnown(name) ? LiveKind.AppPesada : LiveKind.App;
                 string display = GameLibrary.Find(name)?.Name
                                  ?? (GameLibrary.Apps.TryGetValue(name, out var a) ? a.Display : null)
-                                 ?? (CompetitionPolicy.Known.TryGetValue(name, out var k) ? k.Display : null)
+                                 ?? (CompetitionPolicy.TryGetKnown(name, out var k) ? k.Display : null)
                                  ?? Describe(path) ?? name;
-                result.Add(new LiveApp(name, display, title, path, kind, procs.Count, Math.Round(cpu, 1), Math.Round(ram), prot));
+                result.Add(new LiveApp(name, display, title, path, kind, procs.Count, Math.Round(cpu, 1), Math.Round(ram), prot, otherSession));
             }
             finally { foreach (var p in procs) p.Dispose(); }
         }

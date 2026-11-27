@@ -6,22 +6,27 @@ using FOC.Core.Competition;
 namespace FOC.Windows.Execution;
 
 /// <summary>Grupo de procesos con el mismo nombre (p. ej. todas las pestañas de Chrome).</summary>
-public sealed record RunningApp(string Name, string Display, ProcessClass Class, int Count, double MemoryMB, bool HasWindow, string? Path, string? Note)
+public sealed record RunningApp(string Name, string Display, ProcessClass Class, int Count, double MemoryMB, bool HasWindow, string? Path, string? Note, double CpuPercent = 0)
 {
-    public bool DefaultChecked => Class == ProcessClass.Conocido && (CompetitionPolicy.Known.TryGetValue(Name, out var k) ? k.DefaultChecked : false);
+    public bool DefaultChecked => Class == ProcessClass.Pesado
+                                  || (Class == ProcessClass.Conocido && CompetitionPolicy.TryGetKnown(Name, out var k) && k.DefaultChecked);
 }
 
 public sealed record CloseOutcome(string Name, string Display, bool Closed, bool Forced, string Message, string? Path);
 
 /// <summary>
-/// Cierre limpio de aplicaciones para el Modo Competición: primero CloseMainWindow (lo mismo que pulsar la X) y,
-/// solo si en 3 s no ha salido y es una aplicación conocida, Kill. Nunca toca procesos de otra sesión, del
-/// sistema, de seguridad, de NVIDIA, de Epic ni de Easy Anti-Cheat (CompetitionPolicy). No cambia prioridades ni
-/// afinidades de ningún proceso.
+/// Cierre de aplicaciones para el Modo Competición y el selector en vivo: primero CloseMainWindow (lo mismo que
+/// pulsar la X) y, solo si en 3 s no ha salido y la política lo permite, Kill. «Forzar cierre» (manual, con
+/// confirmación) mata el árbol de procesos sin esperar. Nunca toca procesos de otra sesión, del sistema, de
+/// seguridad, de NVIDIA, de Epic ni de Easy Anti-Cheat (CompetitionPolicy), tampoco como hijos de otra app. No
+/// cambia prioridades ni afinidades de ningún proceso.
 /// </summary>
 public static class ProcessCloser
 {
     public static readonly TimeSpan GracePeriod = TimeSpan.FromSeconds(3);
+
+    /// <summary>Ventana de medición de CPU del escaneo (dos lecturas de TotalProcessorTime).</summary>
+    public static readonly TimeSpan CpuSample = TimeSpan.FromMilliseconds(700);
 
     public static IReadOnlyList<RunningApp> Scan()
     {
@@ -37,6 +42,13 @@ public static class ProcessCloser
             l.Add(p);
         }
 
+        // CPU real: dos lecturas separadas por CpuSample, en % del total de los hilos lógicos (como el Administrador de tareas).
+        var cpu0 = new Dictionary<int, TimeSpan>();
+        foreach (var p in groups.Values.SelectMany(x => x)) if (Cpu(p) is { } t) cpu0[p.Id] = t;
+        var t0 = Stopwatch.GetTimestamp();
+        Thread.Sleep(CpuSample);
+        double elapsedMs = Stopwatch.GetElapsedTime(t0).TotalMilliseconds;
+
         var result = new List<RunningApp>();
         foreach (var (name, procs) in groups)
         {
@@ -45,22 +57,39 @@ public static class ProcessCloser
                 bool otherSession = procs.Any(p => Safe(() => p.SessionId, -1) != session);
                 double mem = procs.Sum(p => Safe(() => p.WorkingSet64, 0L)) / 1048576.0;
                 bool window = procs.Any(p => Safe(() => p.MainWindowHandle, IntPtr.Zero) != IntPtr.Zero);
+                double cpuMs = procs.Sum(p => cpu0.TryGetValue(p.Id, out var a) && Cpu(p) is { } b && b >= a ? (b - a).TotalMilliseconds : 0);
+                double cpu = Math.Round(Math.Min(100, cpuMs / (elapsedMs * Environment.ProcessorCount) * 100), 1);
                 string? path = procs.Select(ImagePath).FirstOrDefault(x => x is not null);
-                var cls = CompetitionPolicy.Classify(name, path, otherSession, mem, window);
+                var cls = CompetitionPolicy.Classify(name, path, otherSession, mem, window, cpu);
                 if (cls == ProcessClass.Protegido) continue;
-                string display = CompetitionPolicy.Known.TryGetValue(name, out var k) ? k.Display : DescribeFile(path) ?? name;
-                string? note = cls == ProcessClass.SoloInformativo ? CompetitionPolicy.InfoOnly[name]
-                    : cls == ProcessClass.Otro ? "Aplicación no reconocida: se pide cerrar, pero no se fuerza (podría estar pidiendo guardar)." : k?.Note;
+                bool known = CompetitionPolicy.TryGetKnown(name, out var k);
+                string display = known ? k.Display : DescribeFile(path) ?? name;
+                string? note = cls switch
+                {
+                    ProcessClass.SoloInformativo => CompetitionPolicy.InfoOnly[name],
+                    ProcessClass.Pesado => $"No reconocida, pero consume {CompetitionPolicy.HeavyReason(cpu, mem)}: se propone cerrarla. " +
+                                           (window ? "Se pide cerrar como la X; si sigue abierta, use «Forzar cierre» en el selector en vivo." : "Sin ventana: si no sale en 3 s, se fuerza su cierre."),
+                    ProcessClass.Otro when CompetitionPolicy.IsDevTool(name) => "Editor o IDE: no se marca por consumo (podría tener trabajo sin guardar).",
+                    ProcessClass.Otro => "Aplicación no reconocida: se pide cerrar, pero no se fuerza (podría estar pidiendo guardar).",
+                    _ => known ? k.Note : null,
+                };
                 if (cls == ProcessClass.SoloInformativo && mem < 100) continue;
-                result.Add(new RunningApp(name, display, cls, procs.Count, Math.Round(mem), window, path, note));
+                result.Add(new RunningApp(name, display, cls, procs.Count, Math.Round(mem), window, path, note, cpu));
             }
             finally { foreach (var p in procs) p.Dispose(); }
         }
-        return result.OrderBy(r => r.Class switch { ProcessClass.Conocido => 0, ProcessClass.Otro => 1, _ => 2 }).ThenByDescending(r => r.MemoryMB).ToList();
+        return result.OrderBy(r => r.Class switch { ProcessClass.Conocido => 0, ProcessClass.Pesado => 1, ProcessClass.Otro => 2, _ => 3 })
+            .ThenByDescending(r => r.CpuPercent).ThenByDescending(r => r.MemoryMB).ToList();
     }
 
-    /// <summary>Cierra un grupo. Vuelve a comprobar la política con los datos actuales antes de tocar nada.</summary>
-    public static async Task<CloseOutcome> CloseAsync(string name)
+    private static TimeSpan? Cpu(Process p) => Safe<TimeSpan?>(() => p.TotalProcessorTime, null);
+
+    /// <summary>
+    /// Cierra un grupo. Vuelve a comprobar la política con los datos actuales antes de tocar nada.
+    /// <paramref name="scanned"/> es la clase que tenía en el escaneo (el consumo de CPU no se vuelve a medir aquí):
+    /// solo se usa si el proceso sigue sin ser protegido.
+    /// </summary>
+    public static async Task<CloseOutcome> CloseAsync(string name, ProcessClass? scanned = null)
     {
         var procs = Process.GetProcessesByName(name).Where(p => p.Id != Environment.ProcessId).ToList();
         try
@@ -72,7 +101,9 @@ public static class ProcessCloser
             double mem = procs.Sum(p => Safe(() => p.WorkingSet64, 0L)) / 1048576.0;
             bool window = procs.Any(p => Safe(() => p.MainWindowHandle, IntPtr.Zero) != IntPtr.Zero);
             var cls = CompetitionPolicy.Classify(name, path, otherSession, mem, window);
-            string display = CompetitionPolicy.Known.TryGetValue(name, out var k) ? k.Display : name;
+            if (cls == ProcessClass.Protegido && scanned is ProcessClass.Pesado or ProcessClass.Otro && CompetitionPolicy.MayForceKillManually(name, path, otherSession))
+                cls = scanned.Value;   // dejó de cumplir el umbral entre el escaneo y el cierre, pero no es protegido
+            string display = CompetitionPolicy.TryGetKnown(name, out var k) ? k.Display : name;
             if (cls is ProcessClass.Protegido or ProcessClass.SoloInformativo)
                 return new(name, display, false, false, "Proceso protegido: no se cierra.", path);
 
@@ -82,8 +113,8 @@ public static class ProcessCloser
 
             var alive = procs.Where(p => !HasExited(p)).ToList();
             if (alive.Count == 0) return new(name, display, true, false, "Cerrada correctamente.", path);
-            if (!CompetitionPolicy.MayForceKill(cls))
-                return new(name, display, false, false, "Sigue abierta: no respondió en 3 s y no se fuerza (puede estar pidiendo guardar).", path);
+            if (!CompetitionPolicy.MayForceKill(cls, window))
+                return new(name, display, false, false, "Sigue abierta: no respondió en 3 s y no se fuerza (puede estar pidiendo guardar). Use «Forzar cierre» en el selector en vivo si no responde.", path);
 
             int failed = 0;
             foreach (var p in alive)
@@ -97,6 +128,69 @@ public static class ProcessCloser
                 : new(name, display, false, failed > 0, $"{still} proceso(s) siguen abiertos (sin permiso para cerrarlos).", path);
         }
         finally { foreach (var p in procs) p.Dispose(); }
+    }
+
+    /// <summary>
+    /// «Forzar cierre» del selector en vivo (el usuario ya lo confirmó): Kill(entireProcessTree: true) de cada proceso
+    /// del grupo, sin pedir cerrar antes. Revalida la política con los datos actuales. Si algún descendiente es un
+    /// proceso protegido (p. ej. un launcher que arrancó Easy Anti-Cheat o una terminal), no se usa el árbol
+    /// completo: se cierran uno a uno solo los procesos no protegidos y los protegidos siguen intactos.
+    /// </summary>
+    public static async Task<CloseOutcome> ForceKillAsync(string name)
+    {
+        var procs = Process.GetProcessesByName(name).Where(p => p.Id != Environment.ProcessId).ToList();
+        try
+        {
+            if (procs.Count == 0) return new(name, name, true, false, "Ya estaba cerrada.", null);
+            int session = Process.GetCurrentProcess().SessionId;
+            string? path = procs.Select(ImagePath).FirstOrDefault(x => x is not null);
+            bool otherSession = procs.Any(p => Safe(() => p.SessionId, -1) != session);
+            string display = CompetitionPolicy.TryGetKnown(name, out var k) ? k.Display : DescribeFile(path) ?? name;
+            if (!CompetitionPolicy.MayForceKillManually(name, path, otherSession))
+                return new(name, display, false, false, "Proceso protegido (sistema, seguridad, controlador, Epic, Easy Anti-Cheat o terminal): no se fuerza.", path);
+
+            var tree = ProcessTree.Snapshot();
+            var roots = procs.Select(p => p.Id).ToHashSet();
+            var descendants = tree.Descendants(roots);
+            var protectedKids = new List<string>();
+            var killables = new List<int>();
+            foreach (var pid in descendants)
+            {
+                using var d = TryGet(pid);
+                if (d is null) continue;
+                string dn = Safe(() => d.ProcessName, "");
+                if (dn.Equals("conhost", StringComparison.OrdinalIgnoreCase)) continue;   // la consola de un hijo: se cierra sola con él
+                if (Safe(() => d.SessionId, -1) != session || CompetitionPolicy.IsProtected(dn, ImagePath(d))) protectedKids.Add(dn);
+                else killables.Add(pid);
+            }
+
+            int failed = 0;
+            bool wholeTree = protectedKids.Count == 0;
+            foreach (var p in procs)
+            {
+                try { p.Kill(entireProcessTree: wholeTree); }
+                catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException or AggregateException) { failed++; }
+            }
+            if (!wholeTree)
+                foreach (var pid in killables)
+                {
+                    using var d = TryGet(pid);
+                    try { d?.Kill(); } catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException) { }
+                }
+
+            await Task.Delay(400);
+            int still = procs.Count(p => !HasExited(p));
+            string kids = protectedKids.Count == 0 ? "" : $" Se dejaron intactos {protectedKids.Count} proceso(s) hijo(s) protegidos ({string.Join(", ", protectedKids.Distinct(StringComparer.OrdinalIgnoreCase))}).";
+            return still == 0
+                ? new(name, display, true, true, (wholeTree ? "Cierre forzado (con sus procesos hijos)." : "Cierre forzado.") + kids, path)
+                : new(name, display, false, failed > 0, $"{still} proceso(s) siguen abiertos (sin permiso para cerrarlos: puede que se ejecuten como administrador).{kids}", path);
+        }
+        finally { foreach (var p in procs) p.Dispose(); }
+    }
+
+    private static Process? TryGet(int pid)
+    {
+        try { return Process.GetProcessById(pid); } catch (ArgumentException) { return null; } catch (InvalidOperationException) { return null; }
     }
 
     /// <summary>Reabre una aplicación cerrada por el modo (solo rutas guardadas por la propia app y revalidadas).</summary>

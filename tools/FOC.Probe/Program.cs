@@ -77,7 +77,7 @@ if (opts.Contains("--apps"))
     // Solo lectura: lo que el Modo Competición ofrecería cerrar (no cierra nada).
     Console.WriteLine("\n== Modo Competición: aplicaciones abiertas ==");
     foreach (var a in FOC.Windows.Execution.ProcessCloser.Scan())
-        Console.WriteLine($"{(a.DefaultChecked ? "[x]" : "[ ]")} {a.Class,-15} {a.Name,-26} {a.Count,3} proc {a.MemoryMB,7:0} MB  {a.Display}");
+        Console.WriteLine($"{(a.DefaultChecked ? "[x]" : "[ ]")} {a.Class,-15} {a.Name,-26} {a.Count,3} proc {a.CpuPercent,5:0.0} % CPU {a.MemoryMB,7:0} MB  {a.Display}");
 }
 
 if (opts.Contains("--v05"))

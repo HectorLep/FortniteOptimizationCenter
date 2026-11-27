@@ -11,6 +11,11 @@ public enum ProcessClass
     Conocido,
     /// <summary>Otra aplicación con ventana y mucha memoria: se muestra desmarcada.</summary>
     Otro,
+    /// <summary>
+    /// No reconocida pero con consumo alto ahora mismo (más de <see cref="CompetitionPolicy.HeavyCpuPercent"/> % de CPU o
+    /// <see cref="CompetitionPolicy.HeavyRamMB"/> MB de RAM): se muestra marcada.
+    /// </summary>
+    Pesado,
     /// <summary>Se informa pero no se cierra desde aquí (p. ej. la máquina virtual de WSL/Docker).</summary>
     SoloInformativo,
 }
@@ -96,6 +101,42 @@ public static class CompetitionPolicy
     /// <summary>Carpetas del sistema: lo que se ejecuta desde ahí no se cierra nunca.</summary>
     private static readonly string[] ProtectedDirs = [@"\Windows\", @"\Program Files\Windows Defender", @"\ProgramData\Microsoft\Windows Defender", @"\NVIDIA Corporation\", @"\Epic Games\", @"\EasyAntiCheat"];
 
+    /// <summary>Umbrales de consumo real a partir de los cuales una app no reconocida se propone cerrar (premarcada).</summary>
+    public const double HeavyCpuPercent = 10, HeavyRamMB = 500;
+
+    /// <summary>
+    /// Editores e IDE: pueden tener trabajo sin guardar o estar ejecutando esta misma sesión de trabajo, así que el
+    /// umbral de consumo nunca los premarca (las terminales ya están en la lista de protegidos).
+    /// </summary>
+    private static readonly HashSet<string> DevTools = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "devenv", "rider64", "idea64", "pycharm64", "webstorm64", "clion64", "goland64", "phpstorm64", "studio64", "Cursor", "Windsurf",
+        "sublime_text", "notepad++", "zed", "VSCodium", "Code - Insiders", "blender", "UnrealEditor", "Unity",
+        // Entornos de ejecución y compiladores que suelen sostener esa sesión (servidores de compilación, pruebas, scripts).
+        "dotnet", "MSBuild", "VBCSCompiler", "python", "pythonw", "py", "java", "git", "deno", "bun",
+    };
+
+    public static bool IsDevTool(string name) => DevTools.Contains(name);
+
+    /// <summary>Apps pesadas que el usuario guardó en su lista (games.json). Se sustituye entera, nunca se edita en sitio.</summary>
+    private static volatile IReadOnlyDictionary<string, KnownApp> _userKnown = new Dictionary<string, KnownApp>(StringComparer.OrdinalIgnoreCase);
+
+    public static void SetUserHeavyApps(IEnumerable<(string Process, string Display)> apps) =>
+        _userKnown = apps.Where(a => !IsProtected(a.Process, null))
+            .GroupBy(a => a.Process, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => new KnownApp(g.First().Display, true, "Guardada en su lista de apps pesadas."), StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>App conocida: de la lista integrada o de la lista del usuario.</summary>
+    public static bool TryGetKnown(string name, out KnownApp app)
+    {
+        if (Known.TryGetValue(name, out var k) || _userKnown.TryGetValue(name, out k)) { app = k; return true; }
+        app = null!;
+        return false;
+    }
+
+    public static bool IsKnown(string name) => TryGetKnown(name, out _);
+    public static bool IsUserHeavy(string name) => _userKnown.ContainsKey(name) && !Known.ContainsKey(name);
+
     public static bool IsProtected(string name, string? path)
     {
         if (string.IsNullOrWhiteSpace(name)) return true;
@@ -107,23 +148,40 @@ public static class CompetitionPolicy
 
     /// <summary>
     /// Clasifica un grupo de procesos con el mismo nombre. <paramref name="otherSession"/> = el proceso pertenece a
-    /// otra sesión (servicios): nunca se cierra. <paramref name="memMB"/> y <paramref name="hasWindow"/> deciden si
-    /// una aplicación desconocida merece aparecer.
+    /// otra sesión (servicios): nunca se cierra. Para una app no reconocida, su consumo real decide: por encima de
+    /// los umbrales es <see cref="ProcessClass.Pesado"/> (premarcada, salvo editores e IDE); con ventana y 250 MB o
+    /// más es <see cref="ProcessClass.Otro"/> (desmarcada); si no, no se muestra.
     /// </summary>
-    public static ProcessClass Classify(string name, string? path, bool otherSession, double memMB, bool hasWindow)
+    public static ProcessClass Classify(string name, string? path, bool otherSession, double memMB, bool hasWindow, double cpuPercent = 0)
     {
         if (InfoOnly.ContainsKey(name)) return ProcessClass.SoloInformativo;
         if (otherSession || IsProtected(name, path)) return ProcessClass.Protegido;
-        if (Known.ContainsKey(name)) return ProcessClass.Conocido;
-        return hasWindow && memMB >= 250 ? ProcessClass.Otro : ProcessClass.Protegido;
+        if (IsKnown(name)) return ProcessClass.Conocido;
+        bool heavy = cpuPercent > HeavyCpuPercent || memMB > HeavyRamMB;
+        if (heavy && !IsDevTool(name)) return ProcessClass.Pesado;
+        return (hasWindow && memMB >= 250) || heavy ? ProcessClass.Otro : ProcessClass.Protegido;
     }
 
-    /// <summary>Solo las conocidas se fuerzan tras la espera; las demás podrían estar pidiendo guardar un documento.</summary>
-    public static bool MayForceKill(ProcessClass c) => c == ProcessClass.Conocido;
+    /// <summary>Por qué una app no reconocida se propone cerrar (texto para la interfaz).</summary>
+    public static string HeavyReason(double cpuPercent, double memMB) =>
+        string.Join(" y ", new[] { cpuPercent > HeavyCpuPercent ? $"{cpuPercent:0.#} % de CPU (más de {HeavyCpuPercent:0} %)" : null, memMB > HeavyRamMB ? $"{memMB:N0} MB de RAM (más de {HeavyRamMB:0} MB)" : null }.OfType<string>());
+
+    /// <summary>
+    /// Se fuerza tras la espera: las conocidas y las pesadas sin ventana (no hay ventana a la que pedir cerrar ni
+    /// documento que guardar en pantalla). Una app no reconocida con ventana podría estar pidiendo guardar: no se fuerza.
+    /// </summary>
+    public static bool MayForceKill(ProcessClass c, bool hasWindow = true) => c == ProcessClass.Conocido || (c == ProcessClass.Pesado && !hasWindow);
+
+    /// <summary>
+    /// «Forzar cierre» manual del selector en vivo: cualquier proceso de esta sesión que no sea protegido (sistema,
+    /// seguridad, NVIDIA, Epic, Easy Anti-Cheat, terminales, esta app) ni informativo (máquina virtual de WSL).
+    /// </summary>
+    public static bool MayForceKillManually(string name, string? path, bool otherSession) =>
+        !otherSession && !InfoOnly.ContainsKey(name) && !IsProtected(name, path);
 
     /// <summary>Si se guarda en session_closed_apps.json para ofrecer reabrirla al salir del modo.</summary>
     public static bool ShouldOfferReopen(string name, bool hadWindow) =>
-        Known.TryGetValue(name, out var k) ? k.Reopen : hadWindow;
+        TryGetKnown(name, out var k) ? k.Reopen : hadWindow;
 
     /// <summary>Comprobación antes de reabrir: un .exe existente fuera de las carpetas protegidas.</summary>
     public static bool IsReopenable(string? path) =>

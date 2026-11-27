@@ -21,6 +21,8 @@ public sealed class AppServices
     public IReadOnlyList<EvaluationResult> Evaluations { get; private set; } = [];
     public LiveMonitor Live { get; } = new();
     public BenchmarkStore Benchmarks { get; }
+    /// <summary>Lista personal de juegos y apps pesadas (games.json, «Guardar en mi lista»).</summary>
+    public FOC.Core.Games.UserAppList UserApps { get; }
     public ChangeService Changes => _changes ??= new ChangeService(this);
     private ChangeService? _changes;
     public string Version => typeof(AppServices).Assembly.GetName().Version?.ToString(3) ?? "0.1.0";
@@ -30,6 +32,8 @@ public sealed class AppServices
         Paths = paths;
         Audit = new AuditLog(paths.AuditFile);
         Benchmarks = new BenchmarkStore(paths);
+        UserApps = FOC.Core.Games.UserAppList.Load(Path.Combine(paths.Root, "games.json"));
+        UserApps.Activate();
     }
 
     public static AppServices Create()

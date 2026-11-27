@@ -48,9 +48,68 @@ public sealed class CompetitionTests
     public void UnknownApps_OnlyBigWithWindow_AndNeverForced()
     {
         Assert.AreEqual(ProcessClass.Protegido, CompetitionPolicy.Classify("tool", @"D:\apps\tool.exe", false, 80, true));
-        Assert.AreEqual(ProcessClass.Protegido, CompetitionPolicy.Classify("tool", @"D:\apps\tool.exe", false, 900, false));
+        Assert.AreEqual(ProcessClass.Protegido, CompetitionPolicy.Classify("tool", @"D:\apps\tool.exe", false, 400, false));
         Assert.AreEqual(ProcessClass.Otro, CompetitionPolicy.Classify("WINWORD", @"C:\Program Files\Microsoft Office\root\Office16\WINWORD.EXE", false, 400, true));
         Assert.IsFalse(CompetitionPolicy.MayForceKill(ProcessClass.Otro));
+    }
+
+    [TestMethod]
+    public void UnknownApps_OverRealUsageThreshold_ArePreChecked()
+    {
+        // El caso real: longshot.exe al 34,1 % de CPU y 3.342 MB de RAM, no reconocido.
+        Assert.AreEqual(ProcessClass.Pesado, CompetitionPolicy.Classify("longshot", @"D:\Juegos\longshot\longshot.exe", false, 3342, true, 34.1));
+        Assert.AreEqual(ProcessClass.Pesado, CompetitionPolicy.Classify("tool", @"D:\apps\tool.exe", false, 120, false, 10.5), "solo CPU");
+        Assert.AreEqual(ProcessClass.Pesado, CompetitionPolicy.Classify("tool", @"D:\apps\tool.exe", false, 501, false, 0), "solo RAM, sin ventana");
+        Assert.AreEqual(ProcessClass.Protegido, CompetitionPolicy.Classify("tool", @"D:\apps\tool.exe", false, 500, false, 10), "en el umbral exacto no cuenta");
+        Assert.IsTrue(new FOC.Windows.Execution.RunningApp("longshot", "x", ProcessClass.Pesado, 1, 3342, true, null, null, 34.1).DefaultChecked);
+        Assert.IsFalse(new FOC.Windows.Execution.RunningApp("WINWORD", "x", ProcessClass.Otro, 1, 400, true, null, null, 1).DefaultChecked);
+
+        // Pesadas con ventana: no se fuerzan (podrían pedir guardar); sin ventana, sí.
+        Assert.IsFalse(CompetitionPolicy.MayForceKill(ProcessClass.Pesado, hasWindow: true));
+        Assert.IsTrue(CompetitionPolicy.MayForceKill(ProcessClass.Pesado, hasWindow: false));
+        var why = CompetitionPolicy.HeavyReason(34.1, 3342);
+        StringAssert.Contains(why, "% de CPU");
+        StringAssert.Contains(why, "MB de RAM");
+        Assert.AreEqual("", CompetitionPolicy.HeavyReason(2, 100));
+    }
+
+    [TestMethod]
+    [DataRow("devenv")]
+    [DataRow("rider64")]
+    [DataRow("Cursor")]
+    [DataRow("idea64")]
+    [DataRow("dotnet")]
+    [DataRow("python")]
+    public void DevTools_AreNeverPreCheckedByUsage(string name)
+    {
+        var c = CompetitionPolicy.Classify(name, $@"C:\Program Files\X\{name}.exe", false, 4000, true, 60);
+        Assert.AreEqual(ProcessClass.Otro, c);
+        Assert.IsFalse(new FOC.Windows.Execution.RunningApp(name, name, c, 1, 4000, true, null, null, 60).DefaultChecked);
+    }
+
+    [TestMethod]
+    [DataRow("svchost", null)]
+    [DataRow("MsMpEng", null)]
+    [DataRow("EasyAntiCheat_EOS", null)]
+    [DataRow("FortniteClient-Win64-Shipping", null)]
+    [DataRow("EpicGamesLauncher", null)]
+    [DataRow("NVDisplay.Container", null)]
+    [DataRow("WindowsTerminal", null)]
+    [DataRow("claude", null)]
+    [DataRow("algo", @"C:\Windows\System32\algo.exe")]
+    public void ProtectedProcesses_NeverHeavy_NeverForceKillable(string name, string? path)
+    {
+        Assert.AreEqual(ProcessClass.Protegido, CompetitionPolicy.Classify(name, path, false, 9000, false, 99));
+        Assert.IsFalse(CompetitionPolicy.MayForceKillManually(name, path, otherSession: false));
+    }
+
+    [TestMethod]
+    public void ManualForceKill_AnyUserApp_ButNotOtherSessionOrInfoOnly()
+    {
+        Assert.IsTrue(CompetitionPolicy.MayForceKillManually("longshot", @"D:\Juegos\longshot.exe", false));
+        Assert.IsTrue(CompetitionPolicy.MayForceKillManually("chrome", @"C:\Program Files\Google\Chrome\Application\chrome.exe", false));
+        Assert.IsFalse(CompetitionPolicy.MayForceKillManually("longshot", @"D:\Juegos\longshot.exe", otherSession: true));
+        Assert.IsFalse(CompetitionPolicy.MayForceKillManually("vmmemWSL", null, false));
     }
 
     [TestMethod]

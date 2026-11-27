@@ -134,17 +134,18 @@ public static class CompetitionFlow
 
         var running = (await Task.Run(ProcessCloser.Scan)).Where(a => !GameLibrary.IsGame(a.Name)).ToList();   // nunca se ofrece cerrar un juego
         var apps = running.Select(a => new CheckItemViewModel(a.Name, $"{a.Display}",
-            $"{a.Name}.exe · {a.Count} proceso(s) · {a.MemoryMB:N0} MB" + (a.Class == ProcessClass.Otro ? " · no reconocida" : ""),
-            a.Note, a.DefaultChecked, a.Class is ProcessClass.Conocido or ProcessClass.Otro,
-            a.Class switch { ProcessClass.Conocido => Palette.Accent, ProcessClass.Otro => Palette.Warn, _ => Palette.Muted })).ToList();
+            $"{a.Name}.exe · {a.Count} proceso(s) · CPU {a.CpuPercent:0.#} % · {a.MemoryMB:N0} MB" + (a.HasWindow ? "" : " · sin ventana")
+                + a.Class switch { ProcessClass.Otro => " · no reconocida", ProcessClass.Pesado => " · consumo alto", _ => "" },
+            a.Note, a.DefaultChecked, a.Class is ProcessClass.Conocido or ProcessClass.Otro or ProcessClass.Pesado,
+            a.Class switch { ProcessClass.Conocido => Palette.Accent, ProcessClass.Pesado => Palette.Orange, ProcessClass.Otro => Palette.Warn, _ => Palette.Muted })).ToList();
 
         var vmDlg = new CompetitionDialogViewModel
         {
             Title = game is null ? "Activar Modo Competición (Centrarme en Fortnite)" : $"Activar Modo Juego para {game.Name}",
             Intro = "Revise qué se cambia y qué se cierra. Nada se toca hasta pulsar el botón. Cada valor original se guarda antes y se puede restaurar al salir del modo. No se modifican Defender, Firewall, Windows Update, la BIOS, los archivos del juego ni Easy Anti-Cheat, ni la prioridad o afinidad de ningún proceso.",
             ChangesHeader = "Ajustes seguros (motor transaccional con copia del valor original)",
-            AppsHeader = "Aplicaciones en segundo plano que compiten por los 6 hilos del i5-9400F",
-            AppsIntro = "Se cierran como al pulsar la X; si una aplicación conocida no responde en 3 s, se fuerza su cierre (lo no guardado se perdería). Las no reconocidas nunca se fuerzan. Los procesos del sistema, de seguridad, de NVIDIA, de Epic y de Easy Anti-Cheat no aparecen.",
+            AppsHeader = $"Aplicaciones en segundo plano que compiten por los {Environment.ProcessorCount} hilos de la CPU",
+            AppsIntro = $"Se cierran como al pulsar la X; si una aplicación conocida (o de su lista) no responde en 3 s, se fuerza su cierre (lo no guardado se perdería). Las no reconocidas que consumen más de {CompetitionPolicy.HeavyCpuPercent:0} % de CPU o {CompetitionPolicy.HeavyRamMB:0} MB de RAM vienen marcadas; si tienen ventana no se fuerzan, y si no la tienen se fuerzan tras 3 s. Los editores e IDE no se marcan por consumo. Los procesos del sistema, de seguridad, de NVIDIA, de Epic, de Easy Anti-Cheat y las terminales no aparecen.",
             NoAppsText = "No hay aplicaciones pesadas abiertas ahora mismo.",
             ConfirmText = "Activar Modo Competición",
             Changes = changes, Apps = apps, Manual = manual,
@@ -165,7 +166,7 @@ public static class CompetitionFlow
 
         // Cierre de aplicaciones: en paralelo (cada una espera como mucho 3 s antes de forzar).
         var toClose = apps.Where(a => a.Include).Select(a => running.First(r => r.Name == a.Key)).ToList();
-        var outcomes = await Task.WhenAll(toClose.Select(a => ProcessCloser.CloseAsync(a.Name)));
+        var outcomes = await Task.WhenAll(toClose.Select(a => ProcessCloser.CloseAsync(a.Name, a.Class)));
 
         var store = Store(s);
         var closed = store.LoadClosedApps();

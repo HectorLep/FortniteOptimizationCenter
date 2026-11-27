@@ -286,3 +286,16 @@ Todos usan el motor transaccional: se guarda el valor original en `Revert\<id>.j
   - Purgar la memoria en espera: con 32 GB es caché útil (WIN-RAM-01 sigue como no recomendado).
   - Limpieza DISM `/ResetBase`: impide desinstalar actualizaciones.
   - Desactivar la aceleración por hardware de Spotify: no está instalado y su archivo de preferencias no es estable.
+
+## v0.6.0 (26-nov-2026): detección por consumo real, «Forzar cierre» y «Guardar en mi lista»
+
+- **Detección por consumo real** (Modo Competición / Modo Juego): cualquier app de usuario no reconocida que consuma **más de 10 % de CPU o más de 500 MB de RAM** aparece **marcada por defecto** (clase `Pesado`). La CPU se mide de verdad: dos lecturas de `TotalProcessorTime` separadas 0,7 s, en % del total de hilos.
+  - Nunca entran: procesos protegidos (sistema, seguridad, NVIDIA, Epic, Easy Anti-Cheat, Fortnite, terminales), juegos, ni editores, IDE y entornos de desarrollo (VS, Rider, Cursor, `dotnet`, `python`…), que se muestran desmarcados.
+  - Con ventana se pide cerrar como la X y no se fuerza (podría estar pidiendo guardar); sin ventana, se fuerza tras 3 s.
+  - Caso real: `longshot.exe` (2 procesos, ~3.300 MB, 17-93 % de CPU) ahora sale marcado.
+- **«Forzar cierre»** en el selector en vivo, para cualquier app no protegida (reconocida o no), con confirmación: `Kill(entireProcessTree: true)`. Antes se recorre el árbol de procesos (Toolhelp32): si algún hijo es protegido (p. ej. Easy Anti-Cheat o una terminal), no se usa el árbol completo y se cierran uno a uno solo los no protegidos.
+- **El selector en vivo** lista también las apps de fondo sin ventana que superan el umbral («sin ventana», etiqueta «Consumo alto»).
+- **«Guardar en mi lista»**: un clic guarda cualquier `.exe` no reconocido en `games.json` (carpeta de datos de la app, nunca en el repositorio):
+  - como **juego**: lo detecta el selector y ofrece el Modo Juego, y nunca se cierra;
+  - como **app pesada**: siempre entra marcada en el cierre automático y se fuerza si no responde en 3 s.
+  - Solo se guardan nombres de proceso, nunca rutas ni comandos. Los procesos protegidos no se pueden guardar, tampoco editando el archivo a mano: se revalida al cargar.

@@ -3,15 +3,15 @@
     <LangVersion>latest</LangVersion>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <Version>0.5.0</Version>
+    <Version>0.6.0</Version>
     <Product>Fortnite Optimization Center</Product>
-    <Description>Herramienta personal de diagnÃ³stico y optimizaciÃ³n (no afiliada a Epic Games ni a AMD).</Description>
+    <Description>Herramienta personal de diagnóstico y optimización (no afiliada a Epic Games ni a AMD).</Description>
     <Copyright>Uso personal</Copyright>
     <Deterministic>true</Deterministic>
     <SatelliteResourceLanguages>es</SatelliteResourceLanguages>
     <InvariantGlobalization>false</InvariantGlobalization>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
-    <!-- Sin telemetrÃ­a de la CLI ni del SDK durante la compilaciÃ³n. -->
+    <!-- Sin telemetría de la CLI ni del SDK durante la compilación. -->
     <DOTNET_CLI_TELEMETRY_OPTOUT>1</DOTNET_CLI_TELEMETRY_OPTOUT>
   </PropertyGroup>
 </Project>
