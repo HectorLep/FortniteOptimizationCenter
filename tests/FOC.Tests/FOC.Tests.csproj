@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <IsPackable>false</IsPackable>
+    <!-- MSTEST0037 solo sugiere otras formas de Assert (estilo); no afecta a lo que se comprueba. -->
+    <NoWarn>$(NoWarn);MSTEST0037</NoWarn>
+  </PropertyGroup>
+
+  <!-- Paquetes de Microsoft (firmados; ver nuget.config). Solo para las pruebas: la aplicación no los usa.
+       La telemetría de la plataforma de pruebas se desactiva con TESTINGPLATFORM_TELEMETRY_OPTOUT=1
+       (lo hace scripts\ejecutar_pruebas.ps1). -->
+  <ItemGroup>
+    <PackageReference Include="MSTest.TestFramework" Version="4.0.2" />
+    <PackageReference Include="MSTest.TestAdapter" Version="4.0.2" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.0.1" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Microsoft.VisualStudio.TestTools.UnitTesting" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\FOC.Core\FOC.Core.csproj" />
+    <ProjectReference Include="..\..\src\FOC.Windows\FOC.Windows.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="..\..\catalog\catalogo.json" Link="catalog\catalogo.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Datos\**\*" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,23 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <RootNamespace>FOC.App</RootNamespace>
+    <AssemblyName>FortniteOptimizationCenter</AssemblyName>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <!-- Tema Fluent oscuro integrado en WPF (sin bibliotecas de terceros). -->
+    <NoWarn>$(NoWarn);WPF0001</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\FOC.Core\FOC.Core.csproj" />
+    <ProjectReference Include="..\FOC.Windows\FOC.Windows.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="..\..\catalog\catalogo.json" Link="catalog\catalogo.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,54 @@
+﻿<Window x:Class="FOC.App.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Fortnite Optimization Center" Width="1400" Height="880" MinWidth="1100" MinHeight="680"
+        WindowStartupLocation="CenterScreen" Background="{StaticResource PageBrush}">
+    <Grid Background="{StaticResource PageBrush}">
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="232" />
+            <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
+
+        <!-- Navegación lateral -->
+        <Border Background="{StaticResource SidebarBrush}" BorderBrush="{StaticResource HairlineBrush}" BorderThickness="0,0,1,0">
+            <DockPanel>
+                <StackPanel DockPanel.Dock="Top" Margin="20,20,16,16">
+                    <TextBlock Text="Fortnite" FontSize="18" FontWeight="SemiBold" Foreground="{StaticResource InkBrush}" />
+                    <TextBlock Text="Optimization Center" FontSize="14" Foreground="{StaticResource Ink2Brush}" />
+                    <TextBlock Text="{Binding VersionText}" Style="{StaticResource Muted}" Margin="0,4,0,0" />
+                </StackPanel>
+                <StackPanel DockPanel.Dock="Bottom" Margin="16,8,16,16">
+                    <ProgressBar IsIndeterminate="True" Height="3" Margin="0,0,0,8" Visibility="{Binding IsBusy, Converter={StaticResource BoolVis}}" />
+                    <TextBlock Text="{Binding Status}" Style="{StaticResource Muted}" FontSize="11" Margin="0,0,0,8" />
+                    <Button Content="Volver a leer el sistema" Command="{Binding RefreshCommand}" HorizontalAlignment="Stretch" />
+                </StackPanel>
+                <ListBox ItemsSource="{Binding Pages}" SelectedItem="{Binding SelectedPage}" ItemContainerStyle="{StaticResource NavItem}"
+                         Background="Transparent" BorderThickness="0" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                    <ListBox.ItemTemplate>
+                        <DataTemplate>
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="{Binding Glyph}" Style="{StaticResource Icon}" Margin="0,0,12,0" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" />
+                                <TextBlock Text="{Binding Title}" FontSize="13" VerticalAlignment="Center" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" />
+                            </StackPanel>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+            </DockPanel>
+        </Border>
+
+        <!-- Contenido -->
+        <Grid Grid.Column="1">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+            <Border Background="{StaticResource InfoBarBrush}" Padding="24,8">
+                <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="&#xE72E;" Style="{StaticResource Icon}" FontSize="14" Foreground="{StaticResource AccentBrush}" Margin="0,0,10,0" />
+                    <TextBlock Style="{StaticResource Body}" Text="Cada cambio: vista previa, confirmación, copia del valor original y restauración. Nunca se tocan Defender, Firewall, Windows Update, BIOS ni el juego." />
+                </StackPanel>
+            </Border>
+            <ContentControl Grid.Row="1" Content="{Binding SelectedPage}" Focusable="False" />
+        </Grid>
+    </Grid>
+</Window>

@@ -1,0 +1,36 @@
+# Compilación .NET
+bin/
+obj/
+publicado/
+[Dd]ebug/
+[Rr]elease/
+*.user
+*.suo
+*.cache
+*.binlog
+TestResults/
+.vs/
+.vscode/
+.idea/
+
+# Datos locales de la aplicación (si alguien redirige FOC_DATA_DIR dentro del repo)
+logs/
+*.log
+Revert/
+revert/
+Elevacion/
+Competicion/
+benchmarks/
+informes/
+auditoria/
+*.jsonl
+
+# Capturas de prueba (--captura) y volcados
+*.png
+capturas/
+*.dmp
+
+# Configuración local de herramientas
+.claude/settings.local.json
+*.env
+.env*

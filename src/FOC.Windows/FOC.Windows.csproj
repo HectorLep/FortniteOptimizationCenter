@@ -1,0 +1,16 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Sondas de SOLO LECTURA de Windows: registro, contadores de rendimiento, D3DKMT, WMI (COM nativo),
+       registros de eventos, SMBIOS, EDID. Ninguna clase de este proyecto escribe en el sistema. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <RootNamespace>FOC.Windows</RootNamespace>
+    <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- PerformanceCounter y EventLog vienen en el marco de escritorio de Windows (sin paquetes NuGet). -->
+    <FrameworkReference Include="Microsoft.WindowsDesktop.App" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\FOC.Core\FOC.Core.csproj" />
+  </ItemGroup>
+</Project>
